@@ -61,12 +61,91 @@ static const NSInteger kBDMaxFailedActionRetries = 3;
 // convention, independent of any third-party software.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-static BOOL displayIsHardwareBacked(CGDirectDisplayID displayID) {
+BOOL displayIsHardwareBacked(CGDirectDisplayID displayID) {
   if (CGDisplayIOServicePort(displayID) != MACH_PORT_NULL)
     return YES;
   return CGDisplayVendorNumber(displayID) <= 0xFFFF;
 }
 #pragma clang diagnostic pop
+
+NSString *const BDAllowedExternalsKey = @"allowedExternals";
+
+static NSString *BDDisplayModelKey(CGDirectDisplayID displayID) {
+  return
+      [NSString stringWithFormat:@"%04x:%04x", CGDisplayVendorNumber(displayID),
+                                 CGDisplayModelNumber(displayID)];
+}
+
+NSString *BDDisplayKey(CGDirectDisplayID displayID) {
+  return [NSString stringWithFormat:@"%@:%u", BDDisplayModelKey(displayID),
+                                    CGDisplaySerialNumber(displayID)];
+}
+
+// A nil list allows every hardware display (the default). A key matches
+// one unit (vendor:model:serial) or every unit of a model (vendor:model).
+BOOL BDDisplayIsAllowed(CGDirectDisplayID displayID,
+                        NSArray<NSString *> *_Nullable allowed) {
+  if (!allowed)
+    return YES;
+  return [allowed containsObject:BDDisplayKey(displayID)] ||
+         [allowed containsObject:BDDisplayModelKey(displayID)];
+}
+
+static BOOL BDScanField(NSString *field, BOOL hex, unsigned long long max,
+                        unsigned long long *out) {
+  NSCharacterSet *allowed =
+      hex ? [NSCharacterSet
+                characterSetWithCharactersInString:@"0123456789abcdefABCDEF"]
+          : NSCharacterSet.decimalDigitCharacterSet;
+  if (field.length == 0 || field.length > 10 ||
+      [field rangeOfCharacterFromSet:allowed.invertedSet].location !=
+          NSNotFound)
+    return NO;
+  *out = strtoull(field.UTF8String, NULL, hex ? 16 : 10);
+  return *out <= max;
+}
+
+NSString *_Nullable BDCanonicalDisplayKey(NSString *key) {
+  NSArray<NSString *> *fields = [key componentsSeparatedByString:@":"];
+  unsigned long long vendor, model, serial;
+  if (fields.count < 2 || fields.count > 3 ||
+      !BDScanField(fields[0], YES, 0xFFFF, &vendor) ||
+      !BDScanField(fields[1], YES, 0xFFFF, &model))
+    return nil;
+  NSString *modelKey =
+      [NSString stringWithFormat:@"%04llx:%04llx", vendor, model];
+  if (fields.count == 2)
+    return modelKey;
+  if (!BDScanField(fields[2], NO, UINT32_MAX, &serial))
+    return nil;
+  return [NSString stringWithFormat:@"%@:%llu", modelKey, serial];
+}
+
+// Unset returns nil (allow all). Any other value fails closed: entries that
+// are not valid keys are dropped, so a malformed list allows nothing rather
+// than everything.
+NSArray<NSString *> *_Nullable BDAllowedExternalsFromDefaults(
+    NSUserDefaults *defaults, NSUInteger *_Nullable ignoredCount) {
+  id value = [defaults objectForKey:BDAllowedExternalsKey];
+  NSUInteger ignored = 0;
+  NSMutableArray<NSString *> *keys = value ? [NSMutableArray array] : nil;
+  if (value && ![value isKindOfClass:NSArray.class])
+    ignored = 1;
+  else if (value) {
+    for (id item in value) {
+      NSString *key = [item isKindOfClass:NSString.class]
+                          ? BDCanonicalDisplayKey(item)
+                          : nil;
+      if (!key)
+        ignored++;
+      else if (![keys containsObject:key])
+        [keys addObject:key];
+    }
+  }
+  if (ignoredCount)
+    *ignoredCount = ignored;
+  return keys;
+}
 
 // Returns a human-readable vendor name for common PCI vendor IDs,
 // or a decoded FourCC string for macOS virtual display pseudo-IDs.
@@ -298,6 +377,14 @@ static void displayReconfigCallback(CGDirectDisplayID displayID,
     [self disableBlackout];
 }
 
+- (void)reevaluateAllowedExternals {
+  BOOL hasExternal = [self hasActiveExternalDisplay];
+  if (_isBlackedOut && !hasExternal)
+    [self disableBlackout];
+  else if (!_isBlackedOut && hasExternal && _autoBlackoutOnExternalConnect)
+    [self enableBlackout];
+}
+
 // Returns YES only for physically connected external displays.
 // Relies on IOKit service presence (with FourCC fallback) to exclude
 // virtual/placeholder displays inserted by macOS during display transitions.
@@ -311,7 +398,13 @@ static void displayReconfigCallback(CGDirectDisplayID displayID,
     if (CGDisplayIsBuiltin(d))
       continue;
     uint32_t vendor = CGDisplayVendorNumber(d);
-    if (displayIsHardwareBacked(d)) {
+    if (displayIsHardwareBacked(d) &&
+        !BDDisplayIsAllowed(d, _allowedExternals)) {
+      BDLog(1,
+            @"[external] id=%u vendor=%@ key=%@ — not in allowedExternals, "
+            @"disregarded",
+            d, vendorDescription(vendor), BDDisplayKey(d));
+    } else if (displayIsHardwareBacked(d)) {
       BDLog(1, @"[external] id=%u vendor=%@ — hardware display detected", d,
             vendorDescription(vendor));
       found = YES;

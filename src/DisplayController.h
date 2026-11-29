@@ -11,6 +11,16 @@ NS_ASSUME_NONNULL_BEGIN
 
 @class DisplayController;
 
+FOUNDATION_EXPORT NSString *const BDAllowedExternalsKey;
+
+BOOL displayIsHardwareBacked(CGDirectDisplayID displayID);
+NSString *BDDisplayKey(CGDirectDisplayID displayID);
+BOOL BDDisplayIsAllowed(CGDirectDisplayID displayID,
+                        NSArray<NSString *> *_Nullable allowed);
+NSString *_Nullable BDCanonicalDisplayKey(NSString *key);
+NSArray<NSString *> *_Nullable BDAllowedExternalsFromDefaults(
+    NSUserDefaults *defaults, NSUInteger *_Nullable ignoredCount);
+
 @protocol DisplayControllerDelegate <NSObject>
 - (void)displayController:(DisplayController *)controller
      blackoutStateChanged:(BOOL)isBlackedOut;
@@ -21,6 +31,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, weak, nullable) id<DisplayControllerDelegate> delegate;
 @property(nonatomic, readonly) BOOL isBlackedOut;
 @property(nonatomic, assign) BOOL autoBlackoutOnExternalConnect;
+@property(nonatomic, copy, nullable) NSArray<NSString *> *allowedExternals;
 
 /// Verbosity level for logging. 1 = semantic (default), 2 = verbose (adds
 /// [verbose=2]-tagged lines with raw flags and connectivity details).
@@ -51,6 +62,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)enableBlackout;
 - (BOOL)disableBlackout;
 - (void)applyAutoBlackoutPolicy;
+- (void)reevaluateAllowedExternals;
 - (BOOL)hasActiveExternalDisplay;
 - (BOOL)builtInIsOnline;
 

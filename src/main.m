@@ -7,6 +7,7 @@
 // CLI entry point — daemon run loop is at the bottom of this file.
 
 #import "AppDelegate.h"
+#import "DisplayController.h"
 #import <Cocoa/Cocoa.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <IOKit/IOKitLib.h>
@@ -873,6 +874,25 @@ static int runDiagnose(int minutes, NSString *start, NSString *end, BOOL quiet,
   return complete ? 0 : 1;
 }
 
+static NSString *allowedDescription(NSArray<NSString *> *_Nullable allowed) {
+  if (!allowed)
+    return @"any external display";
+  if (allowed.count == 0)
+    return @"none";
+  return [allowed componentsJoinedByString:@", "];
+}
+
+static NSString *storedAllowlistDescription(NSUserDefaults *defaults) {
+  NSUInteger ignored = 0;
+  NSString *text =
+      allowedDescription(BDAllowedExternalsFromDefaults(defaults, &ignored));
+  if (ignored == 0)
+    return text;
+  return [NSString stringWithFormat:@"%@ (%lu invalid entr%@ ignored)", text,
+                                    (unsigned long)ignored,
+                                    ignored == 1 ? @"y" : @"ies"];
+}
+
 static int printStatus(void) {
   pid_t pid = daemonPid();
   NSUserDefaults *defaults =
@@ -893,7 +913,119 @@ static int printStatus(void) {
   printf("  verbosity        : %ld\n", (long)verbosity);
   printf("  recovery         : %s\n",
          ([defaults stringForKey:kRecoveryKey] ?: @"displaysleep").UTF8String);
+  printf("  allowed displays : %s\n",
+         storedAllowlistDescription(defaults).UTF8String);
   return pid > 0 ? 0 : 1;
+}
+
+static NSString *screenName(CGDirectDisplayID displayID) {
+  for (NSScreen *screen in NSScreen.screens) {
+    if ([screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue] ==
+        displayID)
+      return screen.localizedName;
+  }
+  return @"";
+}
+
+static int printDisplays(void) {
+  NSUserDefaults *defaults =
+      [[NSUserDefaults alloc] initWithSuiteName:cliSuiteName()];
+  NSArray<NSString *> *allowed = BDAllowedExternalsFromDefaults(defaults, NULL);
+  CGDirectDisplayID displays[16];
+  uint32_t count = 0;
+  CGGetActiveDisplayList(16, displays, &count);
+  int shown = 0;
+  for (uint32_t i = 0; i < count; i++) {
+    CGDirectDisplayID d = displays[i];
+    if (CGDisplayIsBuiltin(d) || !displayIsHardwareBacked(d))
+      continue;
+    printf("%-22s %-8s %s\n", BDDisplayKey(d).UTF8String,
+           BDDisplayIsAllowed(d, allowed) ? "allowed" : "ignored",
+           screenName(d).UTF8String);
+    shown++;
+  }
+  if (shown == 0)
+    printf("no external displays connected\n");
+  return 0;
+}
+
+static int notifyAllowlistChange(NSArray<NSString *> *_Nullable allowed) {
+  NSString *applied = allowedDescription(allowed);
+  if (allowed && allowed.count == 0)
+    fprintf(stderr, "blackoutd: no display will trigger auto-blackout; "
+                    "'blackoutd allow any' restores the default\n");
+  if (cliDefaultsIsolated()) {
+    printf("allowed displays: %s (isolated test suite '%s'; daemon not "
+           "notified)\n",
+           applied.UTF8String, cliSuiteName().UTF8String);
+    return 0;
+  }
+  pid_t pid = daemonPid();
+  if (pid <= 0) {
+    printf("allowed displays: %s (daemon not running; takes effect on next "
+           "start)\n",
+           applied.UTF8String);
+    return 0;
+  }
+  if (kill(pid, SIGHUP) != 0) {
+    if (errno != ESRCH) {
+      perror("blackoutd: kill SIGHUP");
+      return 1;
+    }
+    printf("allowed displays: %s (daemon exited before signal delivery; "
+           "takes effect on next start)\n",
+           applied.UTF8String);
+    return 0;
+  }
+  printf("allowed displays: %s (daemon notified)\n", applied.UTF8String);
+  return 0;
+}
+
+static int runAllow(int argc, const char *argv[]) {
+  static const char *kAllowUsage =
+      "Usage: blackoutd allow [add <key> | remove <key> | any]\n";
+  NSUserDefaults *defaults =
+      [[NSUserDefaults alloc] initWithSuiteName:cliSuiteName()];
+  NSArray<NSString *> *current = BDAllowedExternalsFromDefaults(defaults, NULL);
+  if (argc == 2) {
+    printf("allowed displays: %s\n",
+           storedAllowlistDescription(defaults).UTF8String);
+    return 0;
+  }
+  const char *action = argv[2];
+  if (argc == 3 && strcmp(action, "any") == 0) {
+    [defaults removeObjectForKey:BDAllowedExternalsKey];
+    [defaults synchronize];
+    return notifyAllowlistChange(nil);
+  }
+  BOOL add = strcmp(action, "add") == 0;
+  if (argc != 4 || (!add && strcmp(action, "remove") != 0)) {
+    fprintf(stderr, "%s", kAllowUsage);
+    return 1;
+  }
+  NSString *input = [NSString stringWithUTF8String:argv[3]];
+  NSString *key = input ? BDCanonicalDisplayKey(input) : nil;
+  if (!key) {
+    fprintf(stderr,
+            "blackoutd: invalid display key '%s' (expected vendor:model or "
+            "vendor:model:serial, as shown by 'blackoutd displays')\n",
+            argv[3]);
+    return 1;
+  }
+  NSMutableArray<NSString *> *keys = [current ?: @[] mutableCopy];
+  if (add && ![keys containsObject:key]) {
+    [keys addObject:key];
+  } else if (!add) {
+    if (![keys containsObject:key]) {
+      fprintf(stderr, "blackoutd: '%s' is not in the allowlist\n",
+              key.UTF8String);
+      return 1;
+    }
+    [keys removeObject:key];
+  }
+  [defaults setObject:keys forKey:BDAllowedExternalsKey];
+  [defaults synchronize];
+  return notifyAllowlistChange(keys);
 }
 
 static int setAutoBlackout(const char *value) {
@@ -1070,6 +1202,11 @@ static void printUsage(void) {
       "  off             Restore built-in display\n"
       "  status          Show daemon and display status (even if not running)\n"
       "  auto on|off     Enable or disable auto-blackout on external connect\n"
+      "  displays        List connected external displays and their keys\n"
+      "  allow           Show which external displays count for blackout\n"
+      "                  (add <key> | remove <key> limits auto and manual\n"
+      "                  blackout to listed displays; any restores the\n"
+      "                  default)\n"
       "  verbosity <N>   Set daemon log verbosity (0=quiet, 1=normal,"
       " 2=verbose)\n"
       "  recovery <S>    Set post-wake cursor-on-black auto-recovery:\n"
@@ -2364,6 +2501,10 @@ int main(int argc, const char *argv[]) {
         return 1;
       }
       return setVerbosity(argv[2]);
+    } else if (strcmp(cmd, "displays") == 0) {
+      return printDisplays();
+    } else if (strcmp(cmd, "allow") == 0) {
+      return runAllow(argc, argv);
     } else if (strcmp(cmd, "recovery") == 0) {
       if (argc < 3) {
         fprintf(stderr, "Usage: blackoutd recovery <none|displaysleep>\n");

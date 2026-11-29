@@ -286,6 +286,8 @@ Specifically:
 - [ ] P23 (verbosity subcommand) currently dispatches via SIGHUP +
       NSUserDefaults; migrate it to the Mach IPC VERBOSITY message and
       verify identical behavior.
+- [ ] `blackoutd allow` also dispatches via SIGHUP + NSUserDefaults;
+      migrate it to an ALLOWLIST message.
 
 **Files**: `src/main.m`, `src/AppDelegate.m`, new `src/BDMessage.h` for the
 protocol definitions, `blackoutd.plist.template`, `docs/decisions/` (new

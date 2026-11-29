@@ -124,6 +124,12 @@ static NSBundle *BDResourceBundle(void) {
 
 - (void)restorePersistedState {
   if (![_displayController builtInIsOnline]) {
+    if (_displayController.allowedExternals &&
+        ![_displayController hasActiveExternalDisplay]) {
+      NSLog(@"blackoutd: built-in offline at startup with no allowed "
+            @"external — not adopting blackout");
+      return;
+    }
     NSLog(@"blackoutd: built-in already offline at startup — adopting state");
     [_displayController adoptBlackedOutState];
     [self updateMenuBarIcon];
@@ -146,6 +152,8 @@ static NSBundle *BDResourceBundle(void) {
                     ? [_defaults boolForKey:kAutoBlackoutKey]
                     : YES;
   _displayController.autoBlackoutOnExternalConnect = autoOn;
+  _displayController.allowedExternals =
+      BDAllowedExternalsFromDefaults(_defaults, NULL);
   if (_autoItem) {
     _autoItem.state = autoOn ? NSControlStateValueOn : NSControlStateValueOff;
   }
@@ -160,9 +168,15 @@ static NSBundle *BDResourceBundle(void) {
 
 - (void)handlePreferencesSignal {
   BOOL autoBefore = _displayController.autoBlackoutOnExternalConnect;
+  NSArray<NSString *> *allowedBefore = _displayController.allowedExternals;
   [self reloadPreferences];
+  NSArray<NSString *> *allowed = _displayController.allowedExternals;
+  BOOL allowedChanged =
+      allowed != allowedBefore && ![allowed isEqualToArray:allowedBefore];
   if (_displayController.autoBlackoutOnExternalConnect != autoBefore)
     [_displayController applyAutoBlackoutPolicy];
+  else if (allowedChanged)
+    [_displayController reevaluateAllowedExternals];
 }
 
 // MARK: - Quitting
