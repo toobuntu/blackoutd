@@ -158,6 +158,13 @@ static NSBundle *BDResourceBundle(void) {
   _displayController.recoveryStrategy = recovery;
 }
 
+- (void)handlePreferencesSignal {
+  BOOL autoBefore = _displayController.autoBlackoutOnExternalConnect;
+  [self reloadPreferences];
+  if (_displayController.autoBlackoutOnExternalConnect != autoBefore)
+    [_displayController applyAutoBlackoutPolicy];
+}
+
 // MARK: - Quitting
 
 - (void)bootoutAndQuit {
@@ -236,19 +243,7 @@ static NSBundle *BDResourceBundle(void) {
   _displayController.autoBlackoutOnExternalConnect = newValue;
   [_defaults setBool:newValue forKey:kAutoBlackoutKey];
   _autoItem.state = newValue ? NSControlStateValueOn : NSControlStateValueOff;
-
-  if (newValue) {
-    // Enabling: black out immediately if external is already connected.
-    if (!_displayController.isBlackedOut &&
-        [_displayController hasActiveExternalDisplay]) {
-      [_displayController enableBlackout];
-    }
-  } else {
-    // Disabling: restore built-in if currently blacked out.
-    if (_displayController.isBlackedOut) {
-      [_displayController disableBlackout];
-    }
-  }
+  [_displayController applyAutoBlackoutPolicy];
 }
 
 // MARK: - DisplayControllerDelegate
@@ -327,7 +322,7 @@ static NSBundle *BDResourceBundle(void) {
                             }];
   _sighupSource = [self dispatchSourceForSignal:SIGHUP
                                         handler:^{
-                                          [self reloadPreferences];
+                                          [self handlePreferencesSignal];
                                         }];
   _sigtermSource = [self dispatchSourceForSignal:SIGTERM
                                          handler:^{

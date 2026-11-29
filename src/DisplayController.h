@@ -50,6 +50,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (BOOL)enableBlackout;
 - (BOOL)disableBlackout;
+- (void)applyAutoBlackoutPolicy;
 - (BOOL)hasActiveExternalDisplay;
 - (BOOL)builtInIsOnline;
 

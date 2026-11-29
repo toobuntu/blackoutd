@@ -289,6 +289,15 @@ static void displayReconfigCallback(CGDirectDisplayID displayID,
   return !_isBlackedOut;
 }
 
+- (void)applyAutoBlackoutPolicy {
+  BOOL wanted =
+      _autoBlackoutOnExternalConnect && [self hasActiveExternalDisplay];
+  if (wanted && !_isBlackedOut)
+    [self enableBlackout];
+  else if (!wanted && _isBlackedOut)
+    [self disableBlackout];
+}
+
 // Returns YES only for physically connected external displays.
 // Relies on IOKit service presence (with FourCC fallback) to exclude
 // virtual/placeholder displays inserted by macOS during display transitions.
