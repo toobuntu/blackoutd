@@ -124,6 +124,12 @@ static NSBundle *BDResourceBundle(void) {
 
 - (void)restorePersistedState {
   if (![_displayController builtInIsOnline]) {
+    if (_displayController.allowedExternals &&
+        ![_displayController hasActiveExternalDisplay]) {
+      NSLog(@"blackoutd: built-in offline at startup with no allowed "
+            @"external — not adopting blackout");
+      return;
+    }
     NSLog(@"blackoutd: built-in already offline at startup — adopting state");
     [_displayController adoptBlackedOutState];
     [self updateMenuBarIcon];
@@ -146,6 +152,8 @@ static NSBundle *BDResourceBundle(void) {
                     ? [_defaults boolForKey:kAutoBlackoutKey]
                     : YES;
   _displayController.autoBlackoutOnExternalConnect = autoOn;
+  _displayController.allowedExternals =
+      BDAllowedExternalsFromDefaults(_defaults, NULL);
   if (_autoItem) {
     _autoItem.state = autoOn ? NSControlStateValueOn : NSControlStateValueOff;
   }
@@ -156,6 +164,19 @@ static NSBundle *BDResourceBundle(void) {
   NSString *recovery =
       [_defaults stringForKey:@"recoveryStrategy"] ?: @"displaysleep";
   _displayController.recoveryStrategy = recovery;
+}
+
+- (void)handlePreferencesSignal {
+  BOOL autoBefore = _displayController.autoBlackoutOnExternalConnect;
+  NSArray<NSString *> *allowedBefore = _displayController.allowedExternals;
+  [self reloadPreferences];
+  NSArray<NSString *> *allowed = _displayController.allowedExternals;
+  BOOL allowedChanged =
+      allowed != allowedBefore && ![allowed isEqualToArray:allowedBefore];
+  if (_displayController.autoBlackoutOnExternalConnect != autoBefore)
+    [_displayController applyAutoBlackoutPolicy];
+  else if (allowedChanged)
+    [_displayController reevaluateAllowedExternals];
 }
 
 // MARK: - Quitting
@@ -236,19 +257,7 @@ static NSBundle *BDResourceBundle(void) {
   _displayController.autoBlackoutOnExternalConnect = newValue;
   [_defaults setBool:newValue forKey:kAutoBlackoutKey];
   _autoItem.state = newValue ? NSControlStateValueOn : NSControlStateValueOff;
-
-  if (newValue) {
-    // Enabling: black out immediately if external is already connected.
-    if (!_displayController.isBlackedOut &&
-        [_displayController hasActiveExternalDisplay]) {
-      [_displayController enableBlackout];
-    }
-  } else {
-    // Disabling: restore built-in if currently blacked out.
-    if (_displayController.isBlackedOut) {
-      [_displayController disableBlackout];
-    }
-  }
+  [_displayController applyAutoBlackoutPolicy];
 }
 
 // MARK: - DisplayControllerDelegate
@@ -327,7 +336,7 @@ static NSBundle *BDResourceBundle(void) {
                             }];
   _sighupSource = [self dispatchSourceForSignal:SIGHUP
                                         handler:^{
-                                          [self reloadPreferences];
+                                          [self handlePreferencesSignal];
                                         }];
   _sigtermSource = [self dispatchSourceForSignal:SIGTERM
                                          handler:^{

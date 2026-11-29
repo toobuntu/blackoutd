@@ -94,6 +94,9 @@ blackoutd on                  Black out built-in display
 blackoutd off                 Restore built-in display
 blackoutd status              Show daemon and display status
 blackoutd auto on|off         Enable/disable auto-blackout on external connect
+blackoutd displays            List connected external displays and their keys
+blackoutd allow [add <key>|remove <key>|any]
+                              Restrict blackout to listed displays
 blackoutd verbosity <0|1|2>   Set daemon log verbosity
 blackoutd recovery <none|displaysleep>
                               Set post-wake cursor-on-black auto-recovery
@@ -105,6 +108,24 @@ blackoutd daemon stop         Stop daemon and restore built-in display
 Run `blackoutd` with no arguments for the full list, including the
 experimental `recover` and `repro` tooling used to investigate the
 cursor-on-black failure (maintainer-run).
+
+### Restricting blackout to specific displays
+
+By default any external display triggers the blackout, including a
+projector or conference-room TV where you may want the built-in for
+presenter notes. To black out only for your own monitor:
+
+```sh
+blackoutd displays            # 10ac:d01d:12345  allowed  DELL SP2309W
+blackoutd allow add 10ac:d01d:12345
+```
+
+Once a list is set, other displays are ignored: they neither trigger a
+blackout (automatic or `blackoutd on`) nor keep the built-in blacked out.
+A `vendor:model` key matches every unit of that model; `vendor:model:serial`
+matches one unit, except for displays that report no serial number (shown
+as `:0`), which cannot be told apart. Changes apply immediately.
+`blackoutd allow any` restores the default.
 
 ## Upgrade
 

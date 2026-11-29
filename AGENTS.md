@@ -113,7 +113,7 @@ diverge if an external was unplugged during sleep.
 |---------|------------------------------------|
 | SIGUSR1 | Enable blackout                    |
 | SIGUSR2 | Disable blackout (restore built-in)|
-| SIGHUP  | Reload preferences from NSUserDefaults |
+| SIGHUP  | Reload preferences; re-apply if auto-blackout or `allowedExternals` changed |
 | SIGTERM | Clean shutdown (restores built-in) |
 | SIGKILL | Cannot be caught — see README Known Issues |
 
@@ -133,6 +133,10 @@ Keys:
   post-wake cursor-on-black auto-recovery — set via
   `blackoutd recovery <none|displaysleep>`; see P20/P29 and
   `docs/debug/cursor-on-black-matrix.md`)
+- `allowedExternals` (Array of String, default unset; unset means every
+  hardware external triggers blackout, otherwise only displays whose
+  `vendor:model` or `vendor:model:serial` key is listed count as external.
+  A malformed value fails closed. Set via `blackoutd allow`)
 
 ## Key technical details
 
@@ -345,8 +349,8 @@ For non-trivial work, an agent should also read:
 
 1. `docs/technical-debt.md` — current priorities and known issues
 2. `ROADMAP.md` — milestone plan (cross-references the P-numbers above)
-3. `docs/decisions/` — ADRs 0001–0010 (0009 is `proposed`, the rest
-   accepted). For display work start with 0003 wake-settle timer and
+3. `docs/decisions/` — ADRs 0001–0011 (0009 and 0011 are `proposed`,
+   the rest accepted). For display work start with 0003 wake-settle timer and
    0010 cursor-on-black detection/recovery; 0009 is the SP2309W color
    quirk (repo-foundation has its own, unrelated 0009 on logging)
 4. `CONTRIBUTING.md` — encoding policy, REUSE/SPDX conventions, commit

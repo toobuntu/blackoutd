@@ -15,6 +15,18 @@ These tests require a MacBook with an external display connected via USB-C.
 - [ ] `blackoutd status` shows running daemon and display state
 - [ ] `blackoutd auto on` enables auto-blackout
 - [ ] `blackoutd auto off` disables auto-blackout
+- [ ] `blackoutd auto off` while blacked out restores the built-in at once
+- [ ] `blackoutd auto on` with an external connected blacks out at once
+
+## Display Allowlist
+
+- [ ] `blackoutd displays` lists each external with its key
+- [ ] `blackoutd allow add <key of connected display>` keeps blackout
+- [ ] `blackoutd allow remove <key>` restores the built-in at once
+- [ ] Connecting an unlisted display does not black out the built-in
+- [ ] Unplugging the listed display while an unlisted one stays connected
+      restores the built-in
+- [ ] `blackoutd allow any` blacks out again with any external connected
 
 ## Menu Bar
 

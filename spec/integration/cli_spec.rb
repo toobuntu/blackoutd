@@ -83,7 +83,7 @@ RSpec.describe "blackoutd CLI" do
     it "lists every subcommand in the usage text" do
       _out, err, _status = blackoutd
       %w[on off status diagnose recover repro verbosity recovery auto
-         daemon].each do |cmd|
+         displays allow daemon].each do |cmd|
         expect(err).to match(/^\s+#{Regexp.escape(cmd)}\b/)
       end
     end
@@ -166,6 +166,131 @@ RSpec.describe "blackoutd CLI" do
         blackoutd("recovery", "displaysleep", env: env)
       end
       expect(real_default("recoveryStrategy")).to eq(before_val)
+    end
+  end
+
+  describe "allow" do
+    def allow(*args, suite:)
+      blackoutd("allow", *args,
+                env: { "BLACKOUTD_TEST_DEFAULTS_SUITE" => suite })
+    end
+
+    it "allows any external display when unset" do
+      with_isolated_suite do |suite|
+        out, _err, status = allow(suite: suite)
+        expect(status.exitstatus).to eq(0)
+        expect(out).to include("allowed displays: any external display")
+      end
+    end
+
+    it "rejects an unknown action" do
+      with_isolated_suite do |suite|
+        _out, err, status = allow("frobnicate", suite: suite)
+        expect(status.exitstatus).to eq(1)
+        expect(err).to include("Usage: blackoutd allow")
+      end
+    end
+
+    it "rejects add without a key" do
+      with_isolated_suite do |suite|
+        _out, err, status = allow("add", suite: suite)
+        expect(status.exitstatus).to eq(1)
+        expect(err).to include("Usage: blackoutd allow")
+      end
+    end
+
+    it "rejects a malformed key" do
+      with_isolated_suite do |suite|
+        _out, err, status = allow("add", "0x10ac:d01d", suite: suite)
+        expect(status.exitstatus).to eq(1)
+        expect(err).to include("invalid display key")
+      end
+    end
+
+    it "adds, normalizes, deduplicates and removes keys" do
+      with_isolated_suite do |suite|
+        out, = allow("add", "10AC:D01D:12345", suite: suite)
+        expect(out).to match(/allowed displays: 10ac:d01d:12345 .*isolated/)
+        allow("add", "10ac:d01d:12345", suite: suite)
+        out, = allow("add", "1e6d:5b11", suite: suite)
+        expect(out).to include("10ac:d01d:12345, 1e6d:5b11")
+        _out, _err, status = allow("remove", "1e6d:5b11", suite: suite)
+        expect(status.exitstatus).to eq(0)
+        out, = allow(suite: suite)
+        expect(out).to include("allowed displays: 10ac:d01d:12345\n")
+      end
+    end
+
+    it "canonicalizes leading zeros and rejects out-of-range serials" do
+      with_isolated_suite do |suite|
+        allow("add", "10ac:d01d:012345", suite: suite)
+        out, = allow("add", "10ac:d01d:12345", suite: suite)
+        expect(out).to match(/allowed displays: 10ac:d01d:12345 \(/)
+        _out, err, status = allow("add", "10ac:d01d:4294967296", suite: suite)
+        expect(status.exitstatus).to eq(1)
+        expect(err).to include("invalid display key")
+      end
+    end
+
+    it "reports invalid stored entries" do
+      with_isolated_suite do |suite|
+        system("defaults", "write", suite, "allowedExternals", "-array",
+               "0x10ac:d01d", "10ac:d01d")
+        out, = allow(suite: suite)
+        expect(out).to include("10ac:d01d (1 invalid entry ignored)")
+      end
+    end
+
+    it "rejects removing a key that is not listed" do
+      with_isolated_suite do |suite|
+        allow("add", "10ac:d01d", suite: suite)
+        _out, err, status = allow("remove", "1e6d:5b11", suite: suite)
+        expect(status.exitstatus).to eq(1)
+        expect(err).to include("not in the allowlist")
+      end
+    end
+
+    it "warns when the last key is removed and allows nothing" do
+      with_isolated_suite do |suite|
+        allow("add", "10ac:d01d", suite: suite)
+        out, err, = allow("remove", "10ac:d01d", suite: suite)
+        expect(out).to include("allowed displays: none")
+        expect(err).to include("no display will trigger auto-blackout")
+      end
+    end
+
+    it "restores the default with any" do
+      with_isolated_suite do |suite|
+        allow("add", "10ac:d01d", suite: suite)
+        allow("any", suite: suite)
+        out, = allow(suite: suite)
+        expect(out).to include("allowed displays: any external display")
+      end
+    end
+
+    it "fails closed on a malformed stored value" do
+      with_isolated_suite do |suite|
+        system("defaults", "write", suite, "allowedExternals", "-string",
+               "10ac:d01d")
+        out, = allow(suite: suite)
+        expect(out).to include("allowed displays: none")
+      end
+    end
+
+    it "leaves the real blackoutd suite untouched when isolated" do
+      before_val = real_default("allowedExternals")
+      with_isolated_suite do |suite|
+        allow("add", "10ac:d01d", suite: suite)
+        allow("any", suite: suite)
+      end
+      expect(real_default("allowedExternals")).to eq(before_val)
+    end
+  end
+
+  describe "displays" do
+    it "exits 0" do
+      _out, _err, status = blackoutd("displays")
+      expect(status.exitstatus).to eq(0)
     end
   end
 
